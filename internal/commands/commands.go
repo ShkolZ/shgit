@@ -23,12 +23,16 @@ func initRepo() error {
 		}
 	}
 	shgitDir := filepath.Join(curDir, ".shgit")
-	err = os.Mkdir(shgitDir, 0664)
+	err = os.Mkdir(shgitDir, 0755)
 	if err != nil {
 		cerrors.ErrorExit(err)
 	}
 
-	populateShgit(shgitDir)
+	h := newHelper(shgitDir)
+	err = h.populateShgit()
+	if err != nil {
+		return err
+	}
 
 	fmt.Printf("Initialized Shgit repo in %v\n", shgitDir)
 	return nil
