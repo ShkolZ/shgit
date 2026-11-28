@@ -1,10 +1,37 @@
 package commands
 
 import (
+	"compress/zlib"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
+
+const BUFF_SIZE int = 1024
+
+func getShgit() (string, error) {
+	curDir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+
+	shgitDir := filepath.Join(curDir, ".shgit")
+	info, err := os.Stat(shgitDir)
+	switch {
+	case err == nil:
+		if info.Mode().IsRegular() {
+			return "", fmt.Errorf(".shgit is a regular file should be a dir")
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("shgit repo not initialized")
+	}
+	return shgitDir, nil
+}
 
 type helper struct {
 	shgitPath string
@@ -77,4 +104,124 @@ func (h *helper) setHead(f *os.File, head string) error {
 	} else {
 		return fmt.Errorf("Couldn't find the head")
 	}
+}
+
+func (h *helper) buildBlob(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	hash, header, err := hashFile(f)
+	if err != nil {
+		return err
+	}
+
+	hashHex := hex.EncodeToString(hash)
+	blobParent := hashHex[:2]
+	blobName := hashHex[2:]
+	blobParentPath := filepath.Join(h.shgitPath, "objects", blobParent)
+	err = os.MkdirAll(blobParentPath, 0755)
+	if err != nil {
+		return err
+	}
+	blobFile, err := os.OpenFile(filepath.Join(blobParentPath, blobName), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil
+		}
+		return err
+	}
+	defer blobFile.Close()
+
+	zw := zlib.NewWriter(blobFile)
+	zw.Write(header)
+	f.Seek(0, 0)
+	io.Copy(zw, f)
+	err = zw.Close()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (h *helper) addFile(path string) error {
+	info, err := os.Stat(path)
+	switch {
+	case err == nil:
+		if info.Mode().IsRegular() {
+			h.buildBlob(path)
+		} else {
+			return fmt.Errorf("file '%v' is not a regular file", path)
+		}
+	case err != nil:
+		return err
+	}
+	return nil
+}
+
+func (h *helper) addAll(curDir string) error {
+	if curDir == "." {
+		var err error
+		curDir, err = os.Getwd()
+		if err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(curDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		switch {
+		case entry.Type().IsDir():
+			err := h.addAll(filepath.Join(curDir, entry.Name()))
+			if err != nil {
+				return err
+			}
+		case entry.Type().IsRegular():
+			err := h.addFile(filepath.Join(curDir, entry.Name()))
+			if err != nil {
+				return err
+			}
+		case entry.Name() == ".git":
+			continue
+		default:
+			fmt.Println("This type of file is not supported")
+		}
+	}
+	return nil
+}
+
+// Returns hash, header and error
+func hashFile(f *os.File) ([]byte, []byte, error) {
+
+	info, _ := f.Stat()
+	if !info.Mode().IsRegular() {
+		return []byte{}, []byte{}, fmt.Errorf("Cannot hash as it's not a regular file")
+	}
+	prevSize := info.Size()
+	header := []byte(fmt.Sprintf("blob %d\x00", prevSize))
+	newSize := 0
+	h := sha1.New()
+	h.Write(header)
+	//blob <size>\0<content>
+	buf := make([]byte, BUFF_SIZE)
+	for {
+		n, err := f.Read(buf)
+		if err != nil && err != io.EOF {
+			return []byte{}, []byte{}, err
+		}
+		if n == 0 {
+			break
+		}
+		newSize += n
+		h.Write(buf[:n])
+	}
+	if prevSize != int64(newSize) {
+		return []byte{}, []byte{}, fmt.Errorf("File changed between reads")
+	}
+	return h.Sum(nil), header, nil
 }

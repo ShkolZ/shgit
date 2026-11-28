@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,7 +9,7 @@ import (
 	"github.com/shkolz/shgit/internal/cerrors"
 )
 
-func initRepo() error {
+func initRepo(args ...string) error {
 	curDir, err := os.Getwd()
 	if err != nil {
 		cerrors.ErrorExit(err)
@@ -38,9 +39,40 @@ func initRepo() error {
 	return nil
 }
 
-// func add() error {
+func hashObject(args ...string) error {
+	for _, arg := range args {
+		f, err := os.Open(arg)
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+		hash, _, err := hashFile(f)
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+		fmt.Println(hex.EncodeToString(hash))
+	}
+	return nil
+}
 
-// }
+func add(args ...string) error {
+	shgitDir, err := getShgit()
+	if err != nil {
+		return err
+	}
+	h := newHelper(shgitDir)
+	for _, target := range args {
+		if target == "." {
+			err := h.addAll(".")
+			if err != nil {
+				return err
+			}
+		}
+		h.addFile(target)
+	}
+	return nil
+}
 
 // func log() error {
 

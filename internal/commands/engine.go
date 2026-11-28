@@ -1,11 +1,14 @@
 package commands
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
 type command struct {
 	name        string
 	description string
-	callback    func() error
+	callback    func(...string) error
 }
 
 type Engine struct {
@@ -20,6 +23,16 @@ func InitEngine() *Engine {
 				description: "Initializes shgit repo",
 				callback:    initRepo,
 			},
+			"hash-object": command{
+				name:        "init",
+				description: "Hashes the file and returns hex representation",
+				callback:    hashObject,
+			},
+			"add": command{
+				name:        "add",
+				description: "Starts tracking file",
+				callback:    add,
+			},
 		},
 	}
 }
@@ -27,7 +40,7 @@ func InitEngine() *Engine {
 func (e *Engine) Exec(name string) error {
 	v, ok := e.commands[name]
 	if ok {
-		err := v.callback()
+		err := v.callback(os.Args[2:]...)
 		if err != nil {
 			return err
 		}

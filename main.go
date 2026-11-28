@@ -10,6 +10,6 @@ func main() {
 	eng := commands.InitEngine()
 	err := eng.Exec(os.Args[1])
 	if err != nil {
-		os.Stderr.WriteString(err.Error())
+		os.Stderr.WriteString("erorr: " + err.Error() + "\n")
 	}
 }
