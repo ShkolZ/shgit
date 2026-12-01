@@ -37,10 +37,12 @@ type helper struct {
 	shgitPath string
 }
 
+// Wrapper to get a new helper
 func newHelper(shgitPath string) *helper {
 	return &helper{shgitPath: shgitPath}
 }
 
+// Creates default directories for .shgit
 func (h *helper) populateShgit() error {
 	// parent := filepath.Dir(shPath)
 	objectsDir := filepath.Join(h.shgitPath, "objects")
@@ -106,6 +108,7 @@ func (h *helper) setHead(f *os.File, head string) error {
 	}
 }
 
+// Builds the blob and adds it to the objects dir
 func (h *helper) buildBlob(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -113,6 +116,11 @@ func (h *helper) buildBlob(path string) error {
 	}
 	defer f.Close()
 
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	mode := info.Mode()
 	hash, header, err := hashFile(f)
 	if err != nil {
 		return err
@@ -144,6 +152,25 @@ func (h *helper) buildBlob(path string) error {
 		return err
 	}
 
+	err = h.addIndex(path, hashHex, mode)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// Adds path to index file
+func (h *helper) addIndex(path string, hash string, mode fs.FileMode) error {
+	indexPath := filepath.Join(h.shgitPath, "index")
+	fmt.Println(indexPath)
+	f, err := os.OpenFile(indexPath, os.O_RDWR|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	f.WriteString(fmt.Sprintf("100%o %v %v\n", mode, hash, path))
 	return nil
 }
 
@@ -163,35 +190,18 @@ func (h *helper) addFile(path string) error {
 }
 
 func (h *helper) addAll(curDir string) error {
-	if curDir == "." {
-		var err error
-		curDir, err = os.Getwd()
+	filepath.WalkDir(curDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-	}
-	entries, err := os.ReadDir(curDir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		switch {
-		case entry.Type().IsDir():
-			err := h.addAll(filepath.Join(curDir, entry.Name()))
-			if err != nil {
-				return err
-			}
-		case entry.Type().IsRegular():
-			err := h.addFile(filepath.Join(curDir, entry.Name()))
-			if err != nil {
-				return err
-			}
-		case entry.Name() == ".git":
-			continue
-		default:
-			fmt.Println("This type of file is not supported")
+		if d.IsDir() && d.Name() == ".shgit" {
+			return filepath.SkipDir
 		}
-	}
+		if d.Type().IsRegular() {
+			h.addFile(path)
+		}
+		return nil
+	})
 	return nil
 }
 
